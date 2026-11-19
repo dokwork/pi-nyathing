@@ -1,4 +1,26 @@
+import { existsSync } from "node:fs";
 import { NyathingClient } from "./nyathing-client.mjs";
+
+const BINARY_PATH = "/usr/local/bin/nyathing";
+const INSTALL_URL = "https://github.com/dokwork/nyathing";
+const DISABLE_GUIDANCE = "Disable this extension through Pi's standard extension configuration (run `pi config`).";
+
+/** Build user guidance that distinguishes a missing executable from a server failure. */
+export function formatFailureMessage(error, installed = existsSync(BINARY_PATH)) {
+  return installed
+    ? `Nyathing is installed but unavailable (connection/server error: ${error.message}). ${DISABLE_GUIDANCE}`
+    : `Nyathing is not installed. Install it from ${INSTALL_URL}. ${DISABLE_GUIDANCE}`;
+}
+
+function notifyFailure(ctx, error) {
+  if (!ctx?.ui?.notify) return;
+  const message = formatFailureMessage(error);
+  try {
+    ctx.ui.notify(message, "warning");
+  } catch {
+    // Notification failures must not interrupt Pi.
+  }
+}
 
 /**
  * Register Nyathing activity tracking for Pi's agent lifecycle.
@@ -9,10 +31,24 @@ export function registerNyathingExtension(pi, client = new NyathingClient()) {
   let startPromise;
   let stopPromise;
   let shuttingDown = false;
+  let notified = false;
 
-  pi.on("agent_start", async () => {
+  const reportFailure = (ctx, error) => {
+    if (notified) return;
+    notified = true;
+    notifyFailure(ctx, error);
+  };
+
+  if (client instanceof NyathingClient) {
+    client.onKeepaliveError = (error) => reportFailure(client.notificationContext, error);
+  }
+
+  pi.on("agent_start", async (_event, ctx) => {
     if (shuttingDown || startPromise) return startPromise;
-    startPromise = client.start(animation).catch(() => undefined);
+    if (client instanceof NyathingClient) client.notificationContext = ctx;
+    startPromise = client.start(animation).catch((error) => {
+      reportFailure(ctx, error);
+    });
     return startPromise;
   });
 

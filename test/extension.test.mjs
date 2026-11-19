@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { registerNyathingExtension } from "../src/index.mjs";
+import { formatFailureMessage, registerNyathingExtension } from "../src/index.mjs";
 
 function harness(settings = {}) {
   const handlers = new Map();
@@ -16,6 +16,17 @@ function harness(settings = {}) {
   registerNyathingExtension(pi, client);
   return { calls, handlers };
 }
+
+test("failure guidance only offers installation when the executable is absent", () => {
+  const error = new Error("socket refused connection");
+  const missing = formatFailureMessage(error, false);
+  assert.match(missing, /https:\/\/github\.com\/dokwork\/nyathing/);
+  assert.match(missing, /pi config/);
+  const unavailable = formatFailureMessage(error, true);
+  assert.match(unavailable, /socket refused connection/);
+  assert.match(unavailable, /pi config/);
+  assert.doesNotMatch(unavailable, /https:\/\/github\.com\/dokwork\/nyathing/);
+});
 
 test("reads optional animation from the nyathing settings block", async () => {
   const configured = harness({ nyathing: { animation: "sparkle.gif" } });

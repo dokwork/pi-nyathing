@@ -87,6 +87,7 @@ export class NyathingClient {
         { command: "keepalive", activity_id: id }, this.requestTimeoutMs)
         .catch((error) => {
           this.stopKeepalive();
+          this.activityId = undefined;
           try {
             this.onKeepaliveError?.(error);
           } catch {
