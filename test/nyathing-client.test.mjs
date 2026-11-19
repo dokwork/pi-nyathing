@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { getSocketPath, NyathingClient } from "../src/nyathing-client.mjs";
+import { getSocketPath, NyathingClient } from "../src/nyathing-client.ts";
 
 async function withSocket(handler, run) {
   const unixServer = createServer((socket) => {

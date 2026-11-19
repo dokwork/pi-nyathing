@@ -1,8 +1,21 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+type JsonPayload = Record<string, unknown>;
+type JsonResponse = { ok?: boolean; error?: string; activity_id?: string };
+type ClientOptions = {
+  onKeepaliveError?: (error: Error) => void;
+  requestTimeoutMs?: number;
+  keepaliveIntervalSeconds?: number;
+  activityTimeoutSeconds?: number;
+  isInstalled?: () => boolean;
+  startServer?: () => Promise<void>;
+  serverStartTimeoutMs?: number;
+  retryIntervalMs?: number;
+};
 
 const BINARY_PATH = "/usr/local/bin/nyathing";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -12,18 +25,21 @@ export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 2;
 export const DEFAULT_ACTIVITY_TIMEOUT_SECONDS = 10;
 
 /** Resolve Nyathing's per-user Unix socket from the current environment. */
-export function getSocketPath(env = process.env, uid = process.getuid()) {
+export function getSocketPath(
+  env: NodeJS.ProcessEnv = process.env,
+  uid: number | undefined = process.getuid(),
+): string {
   if (env.XDG_RUNTIME_DIR) return join(env.XDG_RUNTIME_DIR, "nyathing.sock");
   return join(env.TMPDIR || tmpdir(), `nyathing-${uid}.sock`);
 }
 
-function request(socketPath, payload, timeoutMs) {
+function request(socketPath: string, payload: JsonPayload, timeoutMs: number): Promise<JsonResponse> {
   return new Promise((resolve, reject) => {
-    const socket = connect(socketPath);
+    const socket: Socket = connect(socketPath);
     let response = "";
     let settled = false;
     const timeout = setTimeout(() => fail(new Error("Nyathing request timed out")), timeoutMs);
-    const fail = (error) => {
+    const fail = (error: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -33,7 +49,7 @@ function request(socketPath, payload, timeoutMs) {
 
     socket.setEncoding("utf8");
     socket.once("connect", () => socket.write(`${JSON.stringify(payload)}\n`));
-    socket.on("data", (chunk) => {
+    socket.on("data", (chunk: string) => {
       response += chunk;
       const newline = response.indexOf("\n");
       if (newline === -1) return;
@@ -41,11 +57,11 @@ function request(socketPath, payload, timeoutMs) {
       clearTimeout(timeout);
       socket.end();
       try {
-        const result = JSON.parse(response.slice(0, newline));
+        const result = JSON.parse(response.slice(0, newline)) as JsonResponse;
         if (result?.ok !== true) reject(new Error(result?.error || "Nyathing returned an unsuccessful response"));
         else resolve(result);
       } catch (error) {
-        reject(new Error(`Invalid Nyathing response: ${error.message}`));
+        reject(new Error(`Invalid Nyathing response: ${(error as Error).message}`));
       }
     });
     socket.once("error", fail);
@@ -55,7 +71,7 @@ function request(socketPath, payload, timeoutMs) {
   });
 }
 
-function launchServer() {
+function launchServer(): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(BINARY_PATH, ["server", "start"], {
       detached: true,
@@ -69,11 +85,27 @@ function launchServer() {
   });
 }
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const isServerUnavailable = (error) => error?.code === "ECONNREFUSED" || error?.code === "ENOENT";
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const isServerUnavailable = (error: NodeJS.ErrnoException): boolean =>
+  error.code === "ECONNREFUSED" || error.code === "ENOENT";
 
 /** Client for Nyathing's JSON Lines Unix-socket API and activity lifecycle. */
 export class NyathingClient {
+  readonly socketPath: string;
+  readonly requestTimeoutMs: number;
+  readonly keepaliveIntervalSeconds: number;
+  readonly activityTimeoutSeconds: number;
+  readonly isInstalled: () => boolean;
+  readonly startServer: () => Promise<void>;
+  readonly serverStartTimeoutMs: number;
+  readonly retryIntervalMs: number;
+  onKeepaliveError?: (error: Error) => void;
+  notificationContext?: unknown;
+  activityId?: string;
+  startPromise?: Promise<string>;
+  keepaliveTimer?: ReturnType<typeof setInterval>;
+  keepalivePromise?: Promise<void>;
+
   /** Configure socket, timeout values, startup behavior, and failure notification. */
   constructor(socketPath = getSocketPath(), {
     onKeepaliveError,
@@ -84,7 +116,7 @@ export class NyathingClient {
     startServer = launchServer,
     serverStartTimeoutMs = SERVER_START_TIMEOUT_MS,
     retryIntervalMs = SERVER_RETRY_INTERVAL_MS,
-  } = {}) {
+  }: ClientOptions = {}) {
     if (!(keepaliveIntervalSeconds > 0) || !(activityTimeoutSeconds > keepaliveIntervalSeconds)) {
       throw new RangeError("activityTimeoutSeconds must be greater than a positive keepaliveIntervalSeconds");
     }
@@ -97,20 +129,16 @@ export class NyathingClient {
     this.startServer = startServer;
     this.serverStartTimeoutMs = serverStartTimeoutMs;
     this.retryIntervalMs = retryIntervalMs;
-    this.activityId = undefined;
-    this.startPromise = undefined;
-    this.keepaliveTimer = undefined;
-    this.keepalivePromise = undefined;
   }
 
-  async requestStart(payload) {
+  async requestStart(payload: JsonPayload): Promise<JsonResponse> {
     try {
       return await request(this.socketPath, payload, this.requestTimeoutMs);
     } catch (initialError) {
-      if (!isServerUnavailable(initialError) || !this.isInstalled()) throw initialError;
+      if (!isServerUnavailable(initialError as NodeJS.ErrnoException) || !this.isInstalled()) throw initialError;
       await this.startServer();
       const deadline = Date.now() + this.serverStartTimeoutMs;
-      let lastError = initialError;
+      let lastError = initialError as Error;
       while (Date.now() < deadline) {
         await delay(Math.min(this.retryIntervalMs, Math.max(0, deadline - Date.now())));
         const remainingMs = deadline - Date.now();
@@ -118,8 +146,8 @@ export class NyathingClient {
         try {
           return await request(this.socketPath, payload, Math.min(this.requestTimeoutMs, remainingMs));
         } catch (error) {
-          if (!isServerUnavailable(error)) throw error;
-          lastError = error;
+          if (!isServerUnavailable(error as NodeJS.ErrnoException)) throw error;
+          lastError = error as Error;
         }
       }
       throw new Error(`Nyathing server did not become available: ${lastError.message}`);
@@ -127,11 +155,11 @@ export class NyathingClient {
   }
 
   /** Start one activity, sharing an in-flight request across concurrent callers. */
-  start(animation) {
+  start(animation?: string): Promise<string> {
     if (this.activityId) return Promise.resolve(this.activityId);
     if (this.startPromise) return this.startPromise;
     const promise = this.startActivity(animation);
-    let wrappedPromise;
+    let wrappedPromise: Promise<string>;
     wrappedPromise = promise.finally(() => {
       if (this.startPromise === wrappedPromise) this.startPromise = undefined;
     });
@@ -140,8 +168,8 @@ export class NyathingClient {
   }
 
   /** Send the activity request and begin keepalives after receiving its ID. */
-  async startActivity(animation) {
-    const payload = {
+  async startActivity(animation?: string): Promise<string> {
+    const payload: JsonPayload = {
       command: "start",
       keepalive_interval_seconds: this.keepaliveIntervalSeconds,
       activity_timeout_seconds: this.activityTimeoutSeconds,
@@ -157,7 +185,8 @@ export class NyathingClient {
       const id = this.activityId;
       this.keepalivePromise = request(this.socketPath,
         { command: "keepalive", activity_id: id }, this.requestTimeoutMs)
-        .catch((error) => {
+        .then(() => undefined)
+        .catch((error: Error) => {
           this.stopKeepalive();
           this.activityId = undefined;
           try {
@@ -172,7 +201,7 @@ export class NyathingClient {
   }
 
   /** Stop the current activity, clearing local state even if Nyathing is unavailable. */
-  async stop() {
+  async stop(): Promise<void> {
     const id = this.activityId;
     this.stopKeepalive();
     this.activityId = undefined;
@@ -189,7 +218,7 @@ export class NyathingClient {
     }
   }
 
-  stopKeepalive() {
+  stopKeepalive(): void {
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     this.keepaliveTimer = undefined;
   }

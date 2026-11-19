@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatFailureMessage, registerNyathingExtension } from "../src/index.mjs";
-import { NyathingClient } from "../src/nyathing-client.mjs";
+import { formatFailureMessage, registerNyathingExtension } from "../src/index.ts";
+import { NyathingClient } from "../src/nyathing-client.ts";
 
 function harness(settings = {}) {
   const handlers = new Map();
@@ -31,13 +31,13 @@ test("failure guidance only offers installation when the executable is absent", 
 
 test("reads optional animation from the nyathing settings block", async () => {
   const configured = harness({ nyathing: { animation: "sparkle.gif" } });
-  await configured.handlers.get("agent_start")();
+  await configured.handlers.get("before_agent_start")();
   await configured.handlers.get("agent_settled")();
   assert.deepEqual(configured.calls, [["start", "sparkle.gif"], ["stop"]]);
 
   for (const settings of [{}, { nyathing: {} }]) {
     const unconfigured = harness(settings);
-    await unconfigured.handlers.get("agent_start")();
+    await unconfigured.handlers.get("before_agent_start")();
     await unconfigured.handlers.get("agent_settled")();
     assert.deepEqual(unconfigured.calls, [["start", undefined], ["stop"]]);
   }
@@ -66,7 +66,7 @@ test("passes extension settings from Pi's effective settings into start requests
       } }),
       on: (event, handler) => handlers.set(event, handler),
     });
-    await handlers.get("agent_start")();
+    await handlers.get("before_agent_start")();
     await handlers.get("agent_settled")();
     assert.deepEqual(started, [{
       animation: "custom.png",
@@ -99,7 +99,7 @@ test("invalid timing settings fall back without blocking extension registration"
         getSettings: () => ({ nyathing }),
         on: (event, handler) => handlers.set(event, handler),
       }));
-      await handlers.get("agent_start")({}, { ui: { notify: (message) => warnings.push(message) } });
+      await handlers.get("before_agent_start")({}, { ui: { notify: (message) => warnings.push(message) } });
       await handlers.get("agent_settled")();
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /Invalid Nyathing timing settings/);
@@ -111,10 +111,10 @@ test("invalid timing settings fall back without blocking extension registration"
   }
 });
 
-test("uses one activity across consecutive agent_start events", async () => {
+test("uses one activity across consecutive before_agent_start events", async () => {
   const { calls, handlers } = harness();
-  await handlers.get("agent_start")();
-  await handlers.get("agent_start")();
+  await handlers.get("before_agent_start")();
+  await handlers.get("before_agent_start")();
   await handlers.get("agent_settled")();
   assert.deepEqual(calls, [["start", undefined], ["stop"]]);
 });
@@ -135,7 +135,7 @@ test("stops a late activity if settled while start is pending", async () => {
     on: (event, handler) => handlers.set(event, handler),
   }, client);
 
-  const starting = handlers.get("agent_start")();
+  const starting = handlers.get("before_agent_start")();
   const settling = handlers.get("agent_settled")();
   resolveStart("activity-id");
   await Promise.all([starting, settling]);
@@ -148,10 +148,10 @@ test("shutdown cleans up and is safe without an active activity", async () => {
   assert.deepEqual(idle.calls, []);
 
   const active = harness();
-  await active.handlers.get("agent_start")();
+  await active.handlers.get("before_agent_start")();
   await active.handlers.get("session_shutdown")();
   assert.deepEqual(active.calls, [["start", undefined], ["stop"]]);
-  await active.handlers.get("agent_start")();
+  await active.handlers.get("before_agent_start")();
   assert.deepEqual(active.calls, [["start", undefined], ["stop"]]);
 });
 
@@ -165,7 +165,7 @@ test("client failures do not escape lifecycle handlers", async () => {
     getSettings: () => ({}),
     on: (event, handler) => handlers.set(event, handler),
   }, client);
-  await handlers.get("agent_start")();
+  await handlers.get("before_agent_start")();
   await handlers.get("agent_settled")();
   await handlers.get("session_shutdown")();
 });

@@ -3,20 +3,40 @@ import {
   DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
   DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
   NyathingClient,
-} from "./nyathing-client.mjs";
+} from "./nyathing-client.ts";
+
+type NyathingSettings = {
+  animation?: string;
+  keepaliveIntervalSeconds?: number;
+  activityTimeoutSeconds?: number;
+};
+
+type ExtensionContext = {
+  ui?: { notify?: (message: string, level: "warning") => void };
+};
+
+type ActivityClient = {
+  start: (animation?: string) => Promise<unknown>;
+  stop: () => Promise<void>;
+};
+
+type ExtensionApi = {
+  getSettings: () => { nyathing?: NyathingSettings } | undefined;
+  on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => void;
+};
 
 const BINARY_PATH = "/usr/local/bin/nyathing";
 const INSTALL_URL = "https://github.com/dokwork/nyathing";
 const DISABLE_GUIDANCE = "Disable this extension through Pi's standard extension configuration (run `pi config`).";
 
 /** Build user guidance that distinguishes a missing executable from a server failure. */
-export function formatFailureMessage(error, installed = existsSync(BINARY_PATH)) {
+export function formatFailureMessage(error: Error, installed = existsSync(BINARY_PATH)): string {
   return installed
     ? `Nyathing is installed but unavailable (connection/server error: ${error.message}). ${DISABLE_GUIDANCE}`
     : `Nyathing is not installed. Install it from ${INSTALL_URL}. ${DISABLE_GUIDANCE}`;
 }
 
-function notifyWarning(ctx, mersage) {
+function notifyWarning(ctx: ExtensionContext | undefined, message: string): void {
   if (!ctx?.ui?.notify) return;
   try {
     ctx.ui.notify(message, "warning");
@@ -25,11 +45,11 @@ function notifyWarning(ctx, mersage) {
   }
 }
 
-function notifyFailure(ctx, error) {
+function notifyFailure(ctx: ExtensionContext | undefined, error: Error): void {
   notifyWarning(ctx, formatFailureMessage(error));
 }
 
-function getTimingSettings(settings) {
+function getTimingSettings(settings: NyathingSettings) {
   const keepaliveIntervalSeconds = settings.keepaliveIntervalSeconds ?? DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
   const activityTimeoutSeconds = settings.activityTimeoutSeconds ?? DEFAULT_ACTIVITY_TIMEOUT_SECONDS;
   const valid = typeof keepaliveIntervalSeconds === "number"
@@ -39,7 +59,7 @@ function getTimingSettings(settings) {
     && Number.isFinite(activityTimeoutSeconds)
     && activityTimeoutSeconds > keepaliveIntervalSeconds;
   return valid
-    ? { keepaliveIntervalSeconds, activityTimeoutSeconds }
+    ? { keepaliveIntervalSeconds, activityTimeoutSeconds, warning: undefined }
     : {
       keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
       activityTimeoutSeconds: DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
@@ -47,47 +67,44 @@ function getTimingSettings(settings) {
     };
 }
 
-/**
- * Register Nyathing activity tracking for Pi's agent lifecycle.
- * Reads the optional animation from Pi's effective extension-owned settings.
- */
-export function registerNyathingExtension(pi, client) {
-  const settings = pi.getSettings()?.nyathing ?? {};
-  const animation = settings.animation;
-  const timingSettings = getTimingSettings(settings);
-  client ??= new NyathingClient(undefined, timingSettings);
-  let startPromise;
-  let stopPromise;
+/** Register Nyathing activity tracking for Pi's agent lifecycle. */
+export function registerNyathingExtension(pi: ExtensionApi, suppliedClient?: ActivityClient): void {
+  let client: ActivityClient & Partial<NyathingClient> | undefined = suppliedClient;
+  let animation: string | undefined;
+  let startPromise: Promise<unknown> | undefined;
+  let stopPromise: Promise<void> | undefined;
   let shuttingDown = false;
   let notified = false;
   let settingsWarningShown = false;
 
-  const reportFailure = (ctx, error) => {
+  const reportFailure = (ctx: ExtensionContext | undefined, error: Error) => {
     if (notified) return;
     notified = true;
     notifyFailure(ctx, error);
   };
 
-  if (client instanceof NyathingClient) {
-    client.onKeepaliveError = (error) => reportFailure(client.notificationContext, error);
-  }
-
-  pi.on("agent_start", async (_event, ctx) => {
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (shuttingDown || startPromise) return;
+    const settings = pi.getSettings()?.nyathing ?? {};
+    animation = settings.animation;
+    const timingSettings = getTimingSettings(settings);
     if (timingSettings.warning && !settingsWarningShown) {
       settingsWarningShown = true;
       notifyWarning(ctx, timingSettings.warning);
     }
-    if (shuttingDown || startPromise) return startPromise;
-    if (client instanceof NyathingClient) client.notificationContext = ctx;
-    startPromise = client.start(animation).catch((error) => {
-      reportFailure(ctx, error);
-    });
-    return startPromise;
+    client ??= new NyathingClient(undefined, timingSettings);
+    if (client instanceof NyathingClient) {
+      client.onKeepaliveError = (error) => reportFailure(client?.notificationContext, error);
+      client.notificationContext = ctx;
+    }
+    const activeClient = client;
+    startPromise = activeClient.start(animation).catch((error: Error) => reportFailure(ctx, error));
+    await startPromise;
   });
 
-  const stopActivity = () => {
+  const stopActivity = (): Promise<void> => {
     if (stopPromise) return stopPromise;
-    if (!startPromise) return Promise.resolve();
+    if (!startPromise || !client) return Promise.resolve();
     stopPromise = (async () => {
       try {
         await startPromise;
@@ -109,6 +126,6 @@ export function registerNyathingExtension(pi, client) {
   });
 }
 
-export default function nyathingExtension(pi) {
+export default function nyathingExtension(pi: ExtensionApi): void {
   registerNyathingExtension(pi);
 }
