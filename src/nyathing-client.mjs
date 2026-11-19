@@ -1,9 +1,15 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const KEEPALIVE_INTERVAL_MS = 5_000;
+const BINARY_PATH = "/usr/local/bin/nyathing";
 const REQUEST_TIMEOUT_MS = 5_000;
+const SERVER_RETRY_INTERVAL_MS = 100;
+const SERVER_START_TIMEOUT_MS = 3_000;
+export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 2;
+export const DEFAULT_ACTIVITY_TIMEOUT_SECONDS = 10;
 
 /** Resolve Nyathing's per-user Unix socket from the current environment. */
 export function getSocketPath(env = process.env, uid = process.getuid()) {
@@ -36,11 +42,8 @@ function request(socketPath, payload, timeoutMs) {
       socket.end();
       try {
         const result = JSON.parse(response.slice(0, newline));
-        if (result?.ok !== true) {
-          reject(new Error(result?.error || "Nyathing returned an unsuccessful response"));
-        } else {
-          resolve(result);
-        }
+        if (result?.ok !== true) reject(new Error(result?.error || "Nyathing returned an unsuccessful response"));
+        else resolve(result);
       } catch (error) {
         reject(new Error(`Invalid Nyathing response: ${error.message}`));
       }
@@ -52,30 +55,99 @@ function request(socketPath, payload, timeoutMs) {
   });
 }
 
-/**
- * Client for Nyathing's JSON Lines Unix-socket API.
- * Owns one activity, refreshes it every five seconds, and reports refresh failures via callback.
- */
+function launchServer() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BINARY_PATH, ["server", "start"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const isServerUnavailable = (error) => error?.code === "ECONNREFUSED" || error?.code === "ENOENT";
+
+/** Client for Nyathing's JSON Lines Unix-socket API and activity lifecycle. */
 export class NyathingClient {
-  /** Configure the socket path, request deadline, and optional keepalive-failure callback. */
+  /** Configure socket, timeout values, startup behavior, and failure notification. */
   constructor(socketPath = getSocketPath(), {
     onKeepaliveError,
     requestTimeoutMs = REQUEST_TIMEOUT_MS,
+    keepaliveIntervalSeconds = DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+    activityTimeoutSeconds = DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
+    isInstalled = () => existsSync(BINARY_PATH),
+    startServer = launchServer,
+    serverStartTimeoutMs = SERVER_START_TIMEOUT_MS,
+    retryIntervalMs = SERVER_RETRY_INTERVAL_MS,
   } = {}) {
+    if (!(keepaliveIntervalSeconds > 0) || !(activityTimeoutSeconds > keepaliveIntervalSeconds)) {
+      throw new RangeError("activityTimeoutSeconds must be greater than a positive keepaliveIntervalSeconds");
+    }
     this.socketPath = socketPath;
     this.onKeepaliveError = onKeepaliveError;
     this.requestTimeoutMs = requestTimeoutMs;
+    this.keepaliveIntervalSeconds = keepaliveIntervalSeconds;
+    this.activityTimeoutSeconds = activityTimeoutSeconds;
+    this.isInstalled = isInstalled;
+    this.startServer = startServer;
+    this.serverStartTimeoutMs = serverStartTimeoutMs;
+    this.retryIntervalMs = retryIntervalMs;
     this.activityId = undefined;
+    this.startPromise = undefined;
     this.keepaliveTimer = undefined;
     this.keepalivePromise = undefined;
   }
 
-  /** Start an activity and return its ID; omit animation to use Nyathing's default. */
-  async start(animation) {
-    if (this.activityId) return this.activityId;
-    const payload = { command: "start" };
+  async requestStart(payload) {
+    try {
+      return await request(this.socketPath, payload, this.requestTimeoutMs);
+    } catch (initialError) {
+      if (!isServerUnavailable(initialError) || !this.isInstalled()) throw initialError;
+      await this.startServer();
+      const deadline = Date.now() + this.serverStartTimeoutMs;
+      let lastError = initialError;
+      while (Date.now() < deadline) {
+        await delay(Math.min(this.retryIntervalMs, Math.max(0, deadline - Date.now())));
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
+        try {
+          return await request(this.socketPath, payload, Math.min(this.requestTimeoutMs, remainingMs));
+        } catch (error) {
+          if (!isServerUnavailable(error)) throw error;
+          lastError = error;
+        }
+      }
+      throw new Error(`Nyathing server did not become available: ${lastError.message}`);
+    }
+  }
+
+  /** Start one activity, sharing an in-flight request across concurrent callers. */
+  start(animation) {
+    if (this.activityId) return Promise.resolve(this.activityId);
+    if (this.startPromise) return this.startPromise;
+    const promise = this.startActivity(animation);
+    let wrappedPromise;
+    wrappedPromise = promise.finally(() => {
+      if (this.startPromise === wrappedPromise) this.startPromise = undefined;
+    });
+    this.startPromise = wrappedPromise;
+    return wrappedPromise;
+  }
+
+  /** Send the activity request and begin keepalives after receiving its ID. */
+  async startActivity(animation) {
+    const payload = {
+      command: "start",
+      keepalive_interval_seconds: this.keepaliveIntervalSeconds,
+      activity_timeout_seconds: this.activityTimeoutSeconds,
+    };
     if (animation !== undefined) payload.animation = animation;
-    const result = await request(this.socketPath, payload, this.requestTimeoutMs);
+    const result = await this.requestStart(payload);
     if (typeof result.activity_id !== "string" || !result.activity_id) {
       throw new Error("Nyathing start response did not include an activity_id");
     }
@@ -95,7 +167,7 @@ export class NyathingClient {
           }
         })
         .finally(() => { this.keepalivePromise = undefined; });
-    }, KEEPALIVE_INTERVAL_MS);
+    }, this.keepaliveIntervalSeconds * 1_000);
     return this.activityId;
   }
 

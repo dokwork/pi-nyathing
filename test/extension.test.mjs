@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatFailureMessage, registerNyathingExtension } from "../src/index.mjs";
+import { NyathingClient } from "../src/nyathing-client.mjs";
 
 function harness(settings = {}) {
   const handlers = new Map();
@@ -39,6 +40,74 @@ test("reads optional animation from the nyathing settings block", async () => {
     await unconfigured.handlers.get("agent_start")();
     await unconfigured.handlers.get("agent_settled")();
     assert.deepEqual(unconfigured.calls, [["start", undefined], ["stop"]]);
+  }
+});
+
+test("passes extension settings from Pi's effective settings into start requests", async () => {
+  const originalStart = NyathingClient.prototype.start;
+  const originalStop = NyathingClient.prototype.stop;
+  const started = [];
+  NyathingClient.prototype.start = async function (animation) {
+    started.push({
+      animation,
+      keepaliveIntervalSeconds: this.keepaliveIntervalSeconds,
+      activityTimeoutSeconds: this.activityTimeoutSeconds,
+    });
+    return "test-activity";
+  };
+  NyathingClient.prototype.stop = async function () {};
+  const handlers = new Map();
+  try {
+    registerNyathingExtension({
+      getSettings: () => ({ nyathing: {
+        animation: "custom.png",
+        keepaliveIntervalSeconds: 3,
+        activityTimeoutSeconds: 9,
+      } }),
+      on: (event, handler) => handlers.set(event, handler),
+    });
+    await handlers.get("agent_start")();
+    await handlers.get("agent_settled")();
+    assert.deepEqual(started, [{
+      animation: "custom.png",
+      keepaliveIntervalSeconds: 3,
+      activityTimeoutSeconds: 9,
+    }]);
+  } finally {
+    NyathingClient.prototype.start = originalStart;
+    NyathingClient.prototype.stop = originalStop;
+  }
+});
+
+test("invalid timing settings fall back without blocking extension registration", async () => {
+  const originalStart = NyathingClient.prototype.start;
+  const originalStop = NyathingClient.prototype.stop;
+  const observed = [];
+  NyathingClient.prototype.start = async function () {
+    observed.push([this.keepaliveIntervalSeconds, this.activityTimeoutSeconds]);
+    return "fallback-activity";
+  };
+  NyathingClient.prototype.stop = async function () {};
+  try {
+    for (const nyathing of [
+      { keepaliveIntervalSeconds: "3", activityTimeoutSeconds: 10 },
+      { keepaliveIntervalSeconds: 8, activityTimeoutSeconds: 7 },
+    ]) {
+      const handlers = new Map();
+      const warnings = [];
+      assert.doesNotThrow(() => registerNyathingExtension({
+        getSettings: () => ({ nyathing }),
+        on: (event, handler) => handlers.set(event, handler),
+      }));
+      await handlers.get("agent_start")({}, { ui: { notify: (message) => warnings.push(message) } });
+      await handlers.get("agent_settled")();
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /Invalid Nyathing timing settings/);
+    }
+    assert.deepEqual(observed, [[2, 10], [2, 10]]);
+  } finally {
+    NyathingClient.prototype.start = originalStart;
+    NyathingClient.prototype.stop = originalStop;
   }
 });
 

@@ -1,5 +1,9 @@
 import { existsSync } from "node:fs";
-import { NyathingClient } from "./nyathing-client.mjs";
+import {
+  DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
+  DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+  NyathingClient,
+} from "./nyathing-client.mjs";
 
 const BINARY_PATH = "/usr/local/bin/nyathing";
 const INSTALL_URL = "https://github.com/dokwork/nyathing";
@@ -12,9 +16,8 @@ export function formatFailureMessage(error, installed = existsSync(BINARY_PATH))
     : `Nyathing is not installed. Install it from ${INSTALL_URL}. ${DISABLE_GUIDANCE}`;
 }
 
-function notifyFailure(ctx, error) {
+function notifyWarning(ctx, mersage) {
   if (!ctx?.ui?.notify) return;
-  const message = formatFailureMessage(error);
   try {
     ctx.ui.notify(message, "warning");
   } catch {
@@ -22,16 +25,42 @@ function notifyFailure(ctx, error) {
   }
 }
 
+function notifyFailure(ctx, error) {
+  notifyWarning(ctx, formatFailureMessage(error));
+}
+
+function getTimingSettings(settings) {
+  const keepaliveIntervalSeconds = settings.keepaliveIntervalSeconds ?? DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
+  const activityTimeoutSeconds = settings.activityTimeoutSeconds ?? DEFAULT_ACTIVITY_TIMEOUT_SECONDS;
+  const valid = typeof keepaliveIntervalSeconds === "number"
+    && Number.isFinite(keepaliveIntervalSeconds)
+    && keepaliveIntervalSeconds > 0
+    && typeof activityTimeoutSeconds === "number"
+    && Number.isFinite(activityTimeoutSeconds)
+    && activityTimeoutSeconds > keepaliveIntervalSeconds;
+  return valid
+    ? { keepaliveIntervalSeconds, activityTimeoutSeconds }
+    : {
+      keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+      activityTimeoutSeconds: DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
+      warning: "Invalid Nyathing timing settings; using defaults (2s keepalive, 10s activity timeout).",
+    };
+}
+
 /**
  * Register Nyathing activity tracking for Pi's agent lifecycle.
  * Reads the optional animation from Pi's effective extension-owned settings.
  */
-export function registerNyathingExtension(pi, client = new NyathingClient()) {
-  const animation = pi.getSettings()?.nyathing?.animation;
+export function registerNyathingExtension(pi, client) {
+  const settings = pi.getSettings()?.nyathing ?? {};
+  const animation = settings.animation;
+  const timingSettings = getTimingSettings(settings);
+  client ??= new NyathingClient(undefined, timingSettings);
   let startPromise;
   let stopPromise;
   let shuttingDown = false;
   let notified = false;
+  let settingsWarningShown = false;
 
   const reportFailure = (ctx, error) => {
     if (notified) return;
@@ -44,6 +73,10 @@ export function registerNyathingExtension(pi, client = new NyathingClient()) {
   }
 
   pi.on("agent_start", async (_event, ctx) => {
+    if (timingSettings.warning && !settingsWarningShown) {
+      settingsWarningShown = true;
+      notifyWarning(ctx, timingSettings.warning);
+    }
     if (shuttingDown || startPromise) return startPromise;
     if (client instanceof NyathingClient) client.notificationContext = ctx;
     startPromise = client.start(animation).catch((error) => {
