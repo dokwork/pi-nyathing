@@ -231,7 +231,7 @@ test("still sends stop when an in-flight keepalive rejects", async () => {
   });
 });
 
-test("includes a configured animation and treats stop failures as best-effort", async () => {
+test("sends animation descriptions and treats stop failures as best-effort", async () => {
   const requests = [];
   await withSocket((payload, respond) => {
     requests.push(payload);
@@ -244,11 +244,12 @@ test("includes a configured animation and treats stop failures as best-effort", 
       keepaliveIntervalSeconds: 1.5,
       activityTimeoutSeconds: 4,
     });
-    assert.equal(await client.start("nyan_54x36.png"), "activity-2");
+    assert.equal(await client.start(
+      "nyan_54x36.png", "pi-nyathing · #abc123 · Fix startup"), "activity-2");
     await client.stop();
     assert.deepEqual(requests, [
       { command: "start", keepalive_interval_seconds: 1.5, activity_timeout_seconds: 4,
-        animation: "nyan_54x36.png" },
+        animation: "nyan_54x36.png", description: "pi-nyathing · #abc123 · Fix startup" },
       { command: "stop", activity_id: "activity-2" },
     ]);
     assert.equal(client.activityId, undefined);

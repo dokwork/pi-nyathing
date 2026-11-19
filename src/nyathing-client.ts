@@ -154,11 +154,11 @@ export class NyathingClient {
     }
   }
 
-  /** Start one activity, sharing an in-flight request across concurrent callers. */
-  start(animation?: string): Promise<string> {
+  /** Start one activity, sharing in-flight requests and forwarding its optional description. */
+  start(animation?: string, description?: string): Promise<string> {
     if (this.activityId) return Promise.resolve(this.activityId);
     if (this.startPromise) return this.startPromise;
-    const promise = this.startActivity(animation);
+    const promise = this.startActivity(animation, description);
     let wrappedPromise: Promise<string>;
     wrappedPromise = promise.finally(() => {
       if (this.startPromise === wrappedPromise) this.startPromise = undefined;
@@ -167,14 +167,15 @@ export class NyathingClient {
     return wrappedPromise;
   }
 
-  /** Send the activity request and begin keepalives after receiving its ID. */
-  async startActivity(animation?: string): Promise<string> {
+  /** Send the activity request with optional animation and description, then begin keepalives. */
+  async startActivity(animation?: string, description?: string): Promise<string> {
     const payload: JsonPayload = {
       command: "start",
       keepalive_interval_seconds: this.keepaliveIntervalSeconds,
       activity_timeout_seconds: this.activityTimeoutSeconds,
     };
     if (animation !== undefined) payload.animation = animation;
+    if (description !== undefined) payload.description = description;
     const result = await this.requestStart(payload);
     if (typeof result.activity_id !== "string" || !result.activity_id) {
       throw new Error("Nyathing start response did not include an activity_id");

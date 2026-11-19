@@ -43,6 +43,27 @@ test("reads optional animation from the nyathing settings block", async () => {
   }
 });
 
+test("sends project, short session ID, and a 100-character prompt description", async () => {
+  let description;
+  const handlers = new Map();
+  registerNyathingExtension({
+    getSettings: () => ({}),
+    on: (event, handler) => handlers.set(event, handler),
+  }, {
+    start: async (_animation, value) => { description = value; },
+    stop: async () => {},
+  });
+  await handlers.get("before_agent_start")({ prompt: `  ${"A".repeat(120)}  ` }, {
+    sessionManager: {
+      getCwd: () => "/Users/dokwork/Projects/pi-nyathing",
+      getSessionId: () => "abcdef123456",
+    },
+  });
+  const expected = `pi-nyathing · #abcdef · ${"A".repeat(120)}`;
+  assert.equal(description, `${Array.from(expected).slice(0, 99).join("")}…`);
+  assert.equal(Array.from(description).length, 100);
+});
+
 test("passes extension settings from Pi's effective settings into start requests", async () => {
   const originalStart = NyathingClient.prototype.start;
   const originalStop = NyathingClient.prototype.stop;
@@ -99,7 +120,9 @@ test("invalid timing settings fall back without blocking extension registration"
         getSettings: () => ({ nyathing }),
         on: (event, handler) => handlers.set(event, handler),
       }));
-      await handlers.get("before_agent_start")({}, { ui: { notify: (message) => warnings.push(message) } });
+      await handlers.get("before_agent_start")({}, {
+        ui: { notify: (message) => warnings.push(message) },
+      });
       await handlers.get("agent_settled")();
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /Invalid Nyathing timing settings/);
