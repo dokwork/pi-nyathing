@@ -135,10 +135,6 @@ export function registerNyathingExtension(pi: ExtensionApi, suppliedClient?: Act
       notifyWarning(ctx, timingSettings.warning);
     }
     client ??= new NyathingClient(undefined, timingSettings);
-    if (client instanceof NyathingClient) {
-      client.onKeepaliveError = (error) => reportFailure(client?.notificationContext, error);
-      client.notificationContext = ctx;
-    }
     const activeClient = client;
     const description = buildActivityDescription(rawEvent as AgentStartEvent, ctx);
     startPromise = activeClient.start(animation, description)

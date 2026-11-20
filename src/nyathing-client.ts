@@ -97,7 +97,6 @@ export class NyathingClient {
   readonly serverStartTimeoutMs: number;
   readonly retryIntervalMs: number;
   onKeepaliveError?: (error: Error) => void;
-  notificationContext?: unknown;
   activityId?: string;
   startPromise?: Promise<string>;
   keepaliveTimer?: ReturnType<typeof setInterval>;

@@ -184,6 +184,24 @@ test("shutdown cleans up and is safe without an active activity", async () => {
   assert.deepEqual(active.calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
 });
 
+test("does not warn when keepalive fails after activity startup", async () => {
+  const client = new NyathingClient("/tmp/nyathing-test.sock");
+  client.start = async () => "activity-id";
+  client.stop = async () => {};
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const warnings: string[] = [];
+  registerNyathingExtension({
+    getSettings: () => ({}),
+    on: (event, handler) => handlers.set(event, handler),
+  }, client);
+  const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
+
+  await handlers.get("before_agent_start")({}, ctx);
+  client.onKeepaliveError?.(new Error("server disconnected"));
+  assert.deepEqual(warnings, []);
+  await handlers.get("agent_settled")();
+});
+
 test("client failures do not escape lifecycle handlers", async () => {
   const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
   const client = {
