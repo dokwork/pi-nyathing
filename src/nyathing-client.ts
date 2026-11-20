@@ -10,7 +10,6 @@ type ClientOptions = {
   onKeepaliveError?: (error: Error) => void;
   requestTimeoutMs?: number;
   keepaliveIntervalSeconds?: number;
-  activityTimeoutSeconds?: number;
   isInstalled?: () => boolean;
   startServer?: () => Promise<void>;
   serverStartTimeoutMs?: number;
@@ -22,7 +21,6 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const SERVER_RETRY_INTERVAL_MS = 100;
 const SERVER_START_TIMEOUT_MS = 3_000;
 export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 2;
-export const DEFAULT_ACTIVITY_TIMEOUT_SECONDS = 10;
 
 /** Resolve Nyathing's per-user Unix socket from the current environment. */
 export function getSocketPath(
@@ -94,7 +92,6 @@ export class NyathingClient {
   readonly socketPath: string;
   readonly requestTimeoutMs: number;
   readonly keepaliveIntervalSeconds: number;
-  readonly activityTimeoutSeconds: number;
   readonly isInstalled: () => boolean;
   readonly startServer: () => Promise<void>;
   readonly serverStartTimeoutMs: number;
@@ -111,20 +108,18 @@ export class NyathingClient {
     onKeepaliveError,
     requestTimeoutMs = REQUEST_TIMEOUT_MS,
     keepaliveIntervalSeconds = DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
-    activityTimeoutSeconds = DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
     isInstalled = () => existsSync(BINARY_PATH),
     startServer = launchServer,
     serverStartTimeoutMs = SERVER_START_TIMEOUT_MS,
     retryIntervalMs = SERVER_RETRY_INTERVAL_MS,
   }: ClientOptions = {}) {
-    if (!(keepaliveIntervalSeconds > 0) || !(activityTimeoutSeconds > keepaliveIntervalSeconds)) {
-      throw new RangeError("activityTimeoutSeconds must be greater than a positive keepaliveIntervalSeconds");
+    if (!(keepaliveIntervalSeconds > 0)) {
+      throw new RangeError("keepaliveIntervalSeconds must be positive");
     }
     this.socketPath = socketPath;
     this.onKeepaliveError = onKeepaliveError;
     this.requestTimeoutMs = requestTimeoutMs;
     this.keepaliveIntervalSeconds = keepaliveIntervalSeconds;
-    this.activityTimeoutSeconds = activityTimeoutSeconds;
     this.isInstalled = isInstalled;
     this.startServer = startServer;
     this.serverStartTimeoutMs = serverStartTimeoutMs;
@@ -172,7 +167,6 @@ export class NyathingClient {
     const payload: JsonPayload = {
       command: "start",
       keepalive_interval_seconds: this.keepaliveIntervalSeconds,
-      activity_timeout_seconds: this.activityTimeoutSeconds,
     };
     if (animation !== undefined) payload.animation = animation;
     if (description !== undefined) payload.description = description;

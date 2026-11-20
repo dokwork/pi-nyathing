@@ -46,7 +46,7 @@ test("starts without an animation field and stops with the returned activity ID"
     assert.equal(await client.start(), "activity-1");
     await client.stop();
     assert.deepEqual(requests, [
-      { command: "start", keepalive_interval_seconds: 2, activity_timeout_seconds: 10 },
+      { command: "start", keepalive_interval_seconds: 2 },
       { command: "stop", activity_id: "activity-1" },
     ]);
     assert.equal(client.activityId, undefined);
@@ -177,11 +177,10 @@ test("bounds a stalled retry request by the remaining server-start window", asyn
   }
 });
 
-test("requires valid explicit activity timeouts", () => {
+test("requires a positive keepalive interval", () => {
   assert.throws(() => new NyathingClient("/tmp/socket", {
-    keepaliveIntervalSeconds: 5,
-    activityTimeoutSeconds: 5,
-  }), /must be greater/);
+    keepaliveIntervalSeconds: 0,
+  }), /must be positive/);
 });
 
 test("does not launch or retry when a start request times out", async () => {
@@ -224,7 +223,7 @@ test("still sends stop when an in-flight keepalive rejects", async () => {
     client.keepalivePromise = Promise.reject(new Error("keepalive failed"));
     await client.stop();
     assert.deepEqual(requests, [
-      { command: "start", keepalive_interval_seconds: 2, activity_timeout_seconds: 10 },
+      { command: "start", keepalive_interval_seconds: 2 },
       { command: "stop", activity_id: "activity-3" },
     ]);
     assert.equal(client.activityId, undefined);
@@ -242,14 +241,13 @@ test("sends animation descriptions and treats stop failures as best-effort", asy
     const client = new NyathingClient(path, {
       isInstalled: () => false,
       keepaliveIntervalSeconds: 1.5,
-      activityTimeoutSeconds: 4,
     });
     assert.equal(await client.start(
-      "nyan_54x36.png", "pi-nyathing · #abc123 · Fix startup"), "activity-2");
+      "nyan_54x36.png", "pi · abcd…3456 · Fix startup"), "activity-2");
     await client.stop();
     assert.deepEqual(requests, [
-      { command: "start", keepalive_interval_seconds: 1.5, activity_timeout_seconds: 4,
-        animation: "nyan_54x36.png", description: "pi-nyathing · #abc123 · Fix startup" },
+      { command: "start", keepalive_interval_seconds: 1.5,
+        animation: "nyan_54x36.png", description: "pi · abcd…3456 · Fix startup" },
       { command: "stop", activity_id: "activity-2" },
     ]);
     assert.equal(client.activityId, undefined);

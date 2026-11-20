@@ -22,11 +22,18 @@ test("failure guidance only offers installation when the executable is absent", 
   const error = new Error("socket refused connection");
   const missing = formatFailureMessage(error, false);
   assert.match(missing, /https:\/\/github\.com\/dokwork\/nyathing/);
-  assert.match(missing, /pi config/);
-  const unavailable = formatFailureMessage(error, true);
-  assert.match(unavailable, /socket refused connection/);
-  assert.match(unavailable, /pi config/);
-  assert.doesNotMatch(unavailable, /https:\/\/github\.com\/dokwork\/nyathing/);
+  assert.match(missing, /Install it from/);
+  assert.match(missing, /disable or remove it in Pi/);
+  assert.doesNotMatch(missing, /Try to update/);
+  assert.doesNotMatch(missing, /pi config/);
+  const failedRequest = formatFailureMessage(error, true);
+  assert.match(failedRequest, /Nyathing request failed/);
+  assert.match(failedRequest, /socket refused connection/);
+  assert.match(failedRequest, /Try to update the `pi-nyathing` extension/);
+  assert.match(failedRequest, /To stop seeing this warning, disable or remove it in Pi/);
+  assert.doesNotMatch(failedRequest, /unavailable/);
+  assert.doesNotMatch(failedRequest, /pi config/);
+  assert.doesNotMatch(failedRequest, /https:\/\/github\.com\/dokwork\/nyathing/);
 });
 
 test("reads optional animation from the nyathing settings block", async () => {
@@ -43,7 +50,7 @@ test("reads optional animation from the nyathing settings block", async () => {
   }
 });
 
-test("sends project, short session ID, and a 100-character prompt description", async () => {
+test("sends pi, abbreviated session ID, and the complete prompt description", async () => {
   let description;
   const handlers = new Map();
   registerNyathingExtension({
@@ -59,9 +66,7 @@ test("sends project, short session ID, and a 100-character prompt description", 
       getSessionId: () => "abcdef123456",
     },
   });
-  const expected = `pi-nyathing · #abcdef · ${"A".repeat(120)}`;
-  assert.equal(description, `${Array.from(expected).slice(0, 99).join("")}…`);
-  assert.equal(Array.from(description).length, 100);
+  assert.equal(description, `pi · abcd…3456 · ${"A".repeat(120)}`);
 });
 
 test("passes extension settings from Pi's effective settings into start requests", async () => {

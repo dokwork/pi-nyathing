@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import {
-  DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
   DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
   NyathingClient,
 } from "./nyathing-client.ts";
@@ -9,7 +8,6 @@ import {
 type NyathingSettings = {
   animation?: string;
   keepaliveIntervalSeconds?: number;
-  activityTimeoutSeconds?: number;
 };
 
 type ExtensionContext = {
@@ -37,15 +35,17 @@ type ExtensionApi = {
 
 const BINARY_PATH = "/usr/local/bin/nyathing";
 const INSTALL_URL = "https://github.com/dokwork/nyathing";
-const DISABLE_GUIDANCE =
-  "Disable this extension through Pi's standard extension configuration (run `pi config`).";
+const UPDATE_EXTENSION_GUIDANCE = "Try to update the `pi-nyathing` extension.";
+const DISABLE_EXTENSION_GUIDANCE =
+  "To stop seeing this warning, disable or remove it in Pi.";
 
 /** Build user guidance that distinguishes a missing executable from a server failure. */
 export function formatFailureMessage(error: Error, installed = existsSync(BINARY_PATH)): string {
   return installed
-    ? `Nyathing is installed but unavailable (connection/server error: ${error.message}). `
-      + DISABLE_GUIDANCE
-    : `Nyathing is not installed. Install it from ${INSTALL_URL}. ${DISABLE_GUIDANCE}`;
+    ? `Nyathing request failed (connection/server error: ${error.message}). `
+      + `${UPDATE_EXTENSION_GUIDANCE} ${DISABLE_EXTENSION_GUIDANCE}`
+    : `Nyathing is not installed. Install it from ${INSTALL_URL}. `
+      + DISABLE_EXTENSION_GUIDANCE;
 }
 
 function notifyWarning(ctx: ExtensionContext | undefined, message: string): void {
@@ -82,33 +82,25 @@ function buildActivityDescription(
   const sessionManager = ctx?.sessionManager;
   if (!sessionManager) return undefined;
   const project = basename(sessionManager.getCwd()) || sessionManager.getCwd();
-  const shortId = sessionManager.getSessionId().slice(0, 6);
+  const sessionId = sessionManager.getSessionId();
+  const shortId = sessionId.length > 8
+    ? `${sessionId.slice(0, 4)}…${sessionId.slice(-4)}`
+    : sessionId;
   const prompt = getPromptText(event).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
-  const description = [project, shortId && `#${shortId}`, prompt].filter(Boolean).join(" · ");
-  const characters = Array.from(description);
-  return characters.length <= 100
-    ? description
-    : `${characters.slice(0, 99).join("")}…`;
+  return ["pi", shortId, prompt].filter(Boolean).join(" · ");
 }
 
 function getTimingSettings(settings: NyathingSettings) {
   const keepaliveIntervalSeconds = settings.keepaliveIntervalSeconds
     ?? DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
-  const activityTimeoutSeconds = settings.activityTimeoutSeconds
-    ?? DEFAULT_ACTIVITY_TIMEOUT_SECONDS;
   const valid = typeof keepaliveIntervalSeconds === "number"
     && Number.isFinite(keepaliveIntervalSeconds)
-    && keepaliveIntervalSeconds > 0
-    && typeof activityTimeoutSeconds === "number"
-    && Number.isFinite(activityTimeoutSeconds)
-    && activityTimeoutSeconds > keepaliveIntervalSeconds;
+    && keepaliveIntervalSeconds > 0;
   return valid
-    ? { keepaliveIntervalSeconds, activityTimeoutSeconds, warning: undefined }
+    ? { keepaliveIntervalSeconds, warning: undefined }
     : {
       keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
-      activityTimeoutSeconds: DEFAULT_ACTIVITY_TIMEOUT_SECONDS,
-      warning: "Invalid Nyathing timing settings; using defaults "
-        + "(2s keepalive, 10s activity timeout).",
+      warning: "Invalid Nyathing timing settings; using defaults (2s keepalive).",
     };
 }
 
