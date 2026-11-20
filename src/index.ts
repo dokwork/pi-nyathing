@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
   NyathingClient,
@@ -34,6 +35,10 @@ type ExtensionApi = {
 };
 
 const BINARY_PATH = "/usr/local/bin/nyathing";
+const DEFAULT_ANIMATION = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../animations/pi-tetris_64x64.png",
+);
 const INSTALL_URL = "https://github.com/dokwork/nyathing";
 const UPDATE_EXTENSION_GUIDANCE = "Try to update the `pi-nyathing` extension.";
 const DISABLE_EXTENSION_GUIDANCE =
@@ -123,7 +128,7 @@ export function registerNyathingExtension(pi: ExtensionApi, suppliedClient?: Act
   pi.on("before_agent_start", async (rawEvent, ctx) => {
     if (shuttingDown || startPromise) return;
     const settings = pi.getSettings()?.nyathing ?? {};
-    animation = settings.animation;
+    animation = settings.animation ?? DEFAULT_ANIMATION;
     const timingSettings = getTimingSettings(settings);
     if (timingSettings.warning && !settingsWarningShown) {
       settingsWarningShown = true;

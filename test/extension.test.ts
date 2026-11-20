@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import test from "node:test";
 import { formatFailureMessage, registerNyathingExtension } from "../src/index.ts";
 import { NyathingClient } from "../src/nyathing-client.ts";
@@ -36,7 +37,7 @@ test("failure guidance only offers installation when the executable is absent", 
   assert.doesNotMatch(failedRequest, /https:\/\/github\.com\/dokwork\/nyathing/);
 });
 
-test("reads optional animation from the nyathing settings block", async () => {
+test("uses the default animation unless overridden by Nyathing settings", async () => {
   const configured = harness({ nyathing: { animation: "sparkle.gif" } });
   await configured.handlers.get("before_agent_start")();
   await configured.handlers.get("agent_settled")();
@@ -46,7 +47,10 @@ test("reads optional animation from the nyathing settings block", async () => {
     const unconfigured = harness(settings);
     await unconfigured.handlers.get("before_agent_start")();
     await unconfigured.handlers.get("agent_settled")();
-    assert.deepEqual(unconfigured.calls, [["start", undefined], ["stop"]]);
+    assert.deepEqual(unconfigured.calls, [
+      ["start", resolve("animations/pi-tetris_64x64.png")],
+      ["stop"],
+    ]);
   }
 });
 
@@ -141,7 +145,7 @@ test("uses one activity across consecutive before_agent_start events", async () 
   await handlers.get("before_agent_start")();
   await handlers.get("before_agent_start")();
   await handlers.get("agent_settled")();
-  assert.deepEqual(calls, [["start", undefined], ["stop"]]);
+  assert.deepEqual(calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
 });
 
 test("stops a late activity if settled while start is pending", async () => {
@@ -175,9 +179,9 @@ test("shutdown cleans up and is safe without an active activity", async () => {
   const active = harness();
   await active.handlers.get("before_agent_start")();
   await active.handlers.get("session_shutdown")();
-  assert.deepEqual(active.calls, [["start", undefined], ["stop"]]);
+  assert.deepEqual(active.calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
   await active.handlers.get("before_agent_start")();
-  assert.deepEqual(active.calls, [["start", undefined], ["stop"]]);
+  assert.deepEqual(active.calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
 });
 
 test("client failures do not escape lifecycle handlers", async () => {

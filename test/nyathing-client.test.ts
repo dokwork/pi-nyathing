@@ -246,11 +246,12 @@ test("sends animation descriptions and treats stop failures as best-effort", asy
       keepaliveIntervalSeconds: 1.5,
     });
     assert.equal(await client.start(
-      "nyan_54x36.png", "pi · abcd…3456 · Fix startup"), "activity-2");
+      "@animations/pi-tetris_64x64.png", "pi · abcd…3456 · Fix startup"), "activity-2");
     await client.stop();
     assert.deepEqual(requests, [
       { command: "start", keepalive_interval_seconds: 1.5,
-        animation: "nyan_54x36.png", description: "pi · abcd…3456 · Fix startup" },
+        animation: "@animations/pi-tetris_64x64.png",
+        description: "pi · abcd…3456 · Fix startup" },
       { command: "stop", activity_id: "activity-2" },
     ]);
     assert.equal(client.activityId, undefined);
