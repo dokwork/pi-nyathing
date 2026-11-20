@@ -4,8 +4,8 @@ import { formatFailureMessage, registerNyathingExtension } from "../src/index.ts
 import { NyathingClient } from "../src/nyathing-client.ts";
 
 function harness(settings = {}) {
-  const handlers = new Map();
-  const calls = [];
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const calls: unknown[][] = [];
   const client = {
     start: async (animation) => calls.push(["start", animation]),
     stop: async () => calls.push(["stop"]),
@@ -52,7 +52,7 @@ test("reads optional animation from the nyathing settings block", async () => {
 
 test("sends pi, abbreviated session ID, and the complete prompt description", async () => {
   let description;
-  const handlers = new Map();
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
   registerNyathingExtension({
     getSettings: () => ({}),
     on: (event, handler) => handlers.set(event, handler),
@@ -77,18 +77,16 @@ test("passes extension settings from Pi's effective settings into start requests
     started.push({
       animation,
       keepaliveIntervalSeconds: this.keepaliveIntervalSeconds,
-      activityTimeoutSeconds: this.activityTimeoutSeconds,
     });
     return "test-activity";
   };
   NyathingClient.prototype.stop = async function () {};
-  const handlers = new Map();
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
   try {
     registerNyathingExtension({
       getSettings: () => ({ nyathing: {
         animation: "custom.png",
         keepaliveIntervalSeconds: 3,
-        activityTimeoutSeconds: 9,
       } }),
       on: (event, handler) => handlers.set(event, handler),
     });
@@ -97,7 +95,6 @@ test("passes extension settings from Pi's effective settings into start requests
     assert.deepEqual(started, [{
       animation: "custom.png",
       keepaliveIntervalSeconds: 3,
-      activityTimeoutSeconds: 9,
     }]);
   } finally {
     NyathingClient.prototype.start = originalStart;
@@ -110,16 +107,16 @@ test("invalid timing settings fall back without blocking extension registration"
   const originalStop = NyathingClient.prototype.stop;
   const observed = [];
   NyathingClient.prototype.start = async function () {
-    observed.push([this.keepaliveIntervalSeconds, this.activityTimeoutSeconds]);
+    observed.push(this.keepaliveIntervalSeconds);
     return "fallback-activity";
   };
   NyathingClient.prototype.stop = async function () {};
   try {
     for (const nyathing of [
-      { keepaliveIntervalSeconds: "3", activityTimeoutSeconds: 10 },
-      { keepaliveIntervalSeconds: 8, activityTimeoutSeconds: 7 },
+      { keepaliveIntervalSeconds: "3" },
+      { keepaliveIntervalSeconds: 0 },
     ]) {
-      const handlers = new Map();
+      const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
       const warnings = [];
       assert.doesNotThrow(() => registerNyathingExtension({
         getSettings: () => ({ nyathing }),
@@ -132,7 +129,7 @@ test("invalid timing settings fall back without blocking extension registration"
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /Invalid Nyathing timing settings/);
     }
-    assert.deepEqual(observed, [[2, 10], [2, 10]]);
+    assert.deepEqual(observed, [2, 2]);
   } finally {
     NyathingClient.prototype.start = originalStart;
     NyathingClient.prototype.stop = originalStop;
@@ -157,7 +154,7 @@ test("stops a late activity if settled while start is pending", async () => {
     }),
     stop: async () => calls.push("stop"),
   };
-  const handlers = new Map();
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
   registerNyathingExtension({
     getSettings: () => ({}),
     on: (event, handler) => handlers.set(event, handler),
@@ -184,7 +181,7 @@ test("shutdown cleans up and is safe without an active activity", async () => {
 });
 
 test("client failures do not escape lifecycle handlers", async () => {
-  const handlers = new Map();
+  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
   const client = {
     start: async () => { throw new Error("offline"); },
     stop: async () => { throw new Error("offline"); },

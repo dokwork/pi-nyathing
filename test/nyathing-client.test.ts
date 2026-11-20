@@ -7,7 +7,10 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { getSocketPath, NyathingClient } from "../src/nyathing-client.ts";
 
-async function withSocket(handler, run) {
+async function withSocket(
+  handler: (payload: Record<string, unknown>, respond: (response: unknown) => void) => void,
+  run: (path: string) => Promise<void>,
+): Promise<void> {
   const unixServer = createServer((socket) => {
     let input = "";
     socket.setEncoding("utf8");
@@ -37,7 +40,7 @@ test("selects the documented socket path", () => {
 });
 
 test("starts without an animation field and stops with the returned activity ID", async () => {
-  const requests = [];
+  const requests: Record<string, unknown>[] = [];
   await withSocket((payload, respond) => {
     requests.push(payload);
     respond(payload.command === "start" ? { ok: true, activity_id: "activity-1" } : { ok: true });
@@ -213,7 +216,7 @@ test("surfaces a server-side start rejection without launching or retrying", asy
 });
 
 test("still sends stop when an in-flight keepalive rejects", async () => {
-  const requests = [];
+  const requests: Record<string, unknown>[] = [];
   await withSocket((payload, respond) => {
     requests.push(payload);
     respond({ ok: true, activity_id: "activity-3" });
@@ -231,7 +234,7 @@ test("still sends stop when an in-flight keepalive rejects", async () => {
 });
 
 test("sends animation descriptions and treats stop failures as best-effort", async () => {
-  const requests = [];
+  const requests: Record<string, unknown>[] = [];
   await withSocket((payload, respond) => {
     requests.push(payload);
     respond(payload.command === "start"
