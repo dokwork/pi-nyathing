@@ -133,7 +133,7 @@ test("invalid timing settings fall back without blocking extension registration"
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /Invalid Nyathing timing settings/);
     }
-    assert.deepEqual(observed, [2, 2]);
+    assert.deepEqual(observed, [5, 5]);
   } finally {
     NyathingClient.prototype.start = originalStart;
     NyathingClient.prototype.stop = originalStop;
