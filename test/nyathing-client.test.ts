@@ -18,5 +18,8 @@ test("uses nyathing client CLI for start, keepalive and stop", async () => {
 });
 
 test("requires a positive keepalive interval", () => {
-  assert.throws(() => new NyathingClient(undefined, { keepaliveIntervalSeconds: 0 }), /positive/);
+  assert.throws(
+    () => new NyathingClient(undefined, { keepaliveIntervalSeconds: 0 }),
+    /positive/,
+  );
 });

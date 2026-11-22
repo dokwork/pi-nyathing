@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { formatFailureMessage, registerNyathingExtension } from "../src/index.ts";
+import {
+  formatFailureMessage,
+  registerNyathingExtension,
+} from "../src/index.ts";
 import { NyathingClient } from "../src/nyathing-client.ts";
 
 function harness(settings = {}) {
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
   const calls: unknown[][] = [];
   const client = {
     start: async (animation) => calls.push(["start", animation]),
@@ -28,13 +34,19 @@ test("failure guidance only offers installation when the executable is absent", 
   assert.doesNotMatch(missing, /Try to update/);
   assert.doesNotMatch(missing, /pi config/);
   const failedRequest = formatFailureMessage(error, true);
-  assert.match(failedRequest, /Nyathing request failed/);
+  assert.match(failedRequest, /Nyathing client/);
   assert.match(failedRequest, /socket refused connection/);
   assert.match(failedRequest, /Try to update the `pi-nyathing` extension/);
-  assert.match(failedRequest, /To stop seeing this warning, disable or remove it in Pi/);
+  assert.match(
+    failedRequest,
+    /To stop seeing this warning, disable or remove it in Pi/,
+  );
   assert.doesNotMatch(failedRequest, /unavailable/);
   assert.doesNotMatch(failedRequest, /pi config/);
-  assert.doesNotMatch(failedRequest, /https:\/\/github\.com\/dokwork\/nyathing/);
+  assert.doesNotMatch(
+    failedRequest,
+    /https:\/\/github\.com\/dokwork\/nyathing/,
+  );
 });
 
 test("uses the default animation unless overridden by Nyathing settings", async () => {
@@ -56,20 +68,31 @@ test("uses the default animation unless overridden by Nyathing settings", async 
 
 test("sends pi, abbreviated session ID, and the complete prompt description", async () => {
   let description;
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
-  registerNyathingExtension({
-    getSettings: () => ({}),
-    on: (event, handler) => handlers.set(event, handler),
-  }, {
-    start: async (_animation, value) => { description = value; },
-    stop: async () => {},
-  });
-  await handlers.get("before_agent_start")({ prompt: `  ${"A".repeat(120)}  ` }, {
-    sessionManager: {
-      getCwd: () => "/Users/dokwork/Projects/pi-nyathing",
-      getSessionId: () => "abcdef123456",
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
+  registerNyathingExtension(
+    {
+      getSettings: () => ({}),
+      on: (event, handler) => handlers.set(event, handler),
     },
-  });
+    {
+      start: async (_animation, value) => {
+        description = value;
+      },
+      stop: async () => {},
+    },
+  );
+  await handlers.get("before_agent_start")(
+    { prompt: `  ${"A".repeat(120)}  ` },
+    {
+      sessionManager: {
+        getCwd: () => "/Users/dokwork/Projects/pi-nyathing",
+        getSessionId: () => "abcdef123456",
+      },
+    },
+  );
   assert.equal(description, `pi · abcd…3456 · ${"A".repeat(120)}`);
 });
 
@@ -85,21 +108,28 @@ test("passes extension settings from Pi's effective settings into start requests
     return "test-activity";
   };
   NyathingClient.prototype.stop = async function () {};
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
   try {
     registerNyathingExtension({
-      getSettings: () => ({ nyathing: {
-        animation: "custom.png",
-        keepaliveIntervalSeconds: 3,
-      } }),
+      getSettings: () => ({
+        nyathing: {
+          animation: "custom.png",
+          keepaliveIntervalSeconds: 3,
+        },
+      }),
       on: (event, handler) => handlers.set(event, handler),
     });
     await handlers.get("before_agent_start")();
     await handlers.get("agent_settled")();
-    assert.deepEqual(started, [{
-      animation: "custom.png",
-      keepaliveIntervalSeconds: 3,
-    }]);
+    assert.deepEqual(started, [
+      {
+        animation: "custom.png",
+        keepaliveIntervalSeconds: 3,
+      },
+    ]);
   } finally {
     NyathingClient.prototype.start = originalStart;
     NyathingClient.prototype.stop = originalStop;
@@ -120,15 +150,23 @@ test("invalid timing settings fall back without blocking extension registration"
       { keepaliveIntervalSeconds: "3" },
       { keepaliveIntervalSeconds: 0 },
     ]) {
-      const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+      const handlers = new Map<
+        string,
+        (event?: unknown, ctx?: unknown) => unknown
+      >();
       const warnings = [];
-      assert.doesNotThrow(() => registerNyathingExtension({
-        getSettings: () => ({ nyathing }),
-        on: (event, handler) => handlers.set(event, handler),
-      }));
-      await handlers.get("before_agent_start")({}, {
-        ui: { notify: (message) => warnings.push(message) },
-      });
+      assert.doesNotThrow(() =>
+        registerNyathingExtension({
+          getSettings: () => ({ nyathing }),
+          on: (event, handler) => handlers.set(event, handler),
+        }),
+      );
+      await handlers.get("before_agent_start")(
+        {},
+        {
+          ui: { notify: (message) => warnings.push(message) },
+        },
+      );
       await handlers.get("agent_settled")();
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /Invalid Nyathing timing settings/);
@@ -145,24 +183,34 @@ test("uses one activity across consecutive before_agent_start events", async () 
   await handlers.get("before_agent_start")();
   await handlers.get("before_agent_start")();
   await handlers.get("agent_settled")();
-  assert.deepEqual(calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
+  assert.deepEqual(calls, [
+    ["start", resolve("animations/pi-tetris_64x64.png")],
+    ["stop"],
+  ]);
 });
 
 test("stops a late activity if settled while start is pending", async () => {
   const calls = [];
   let resolveStart;
   const client = {
-    start: () => new Promise((resolve) => {
-      calls.push("start");
-      resolveStart = resolve;
-    }),
+    start: () =>
+      new Promise((resolve) => {
+        calls.push("start");
+        resolveStart = resolve;
+      }),
     stop: async () => calls.push("stop"),
   };
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
-  registerNyathingExtension({
-    getSettings: () => ({}),
-    on: (event, handler) => handlers.set(event, handler),
-  }, client);
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
+  registerNyathingExtension(
+    {
+      getSettings: () => ({}),
+      on: (event, handler) => handlers.set(event, handler),
+    },
+    client,
+  );
 
   const starting = handlers.get("before_agent_start")();
   const settling = handlers.get("agent_settled")();
@@ -179,21 +227,33 @@ test("shutdown cleans up and is safe without an active activity", async () => {
   const active = harness();
   await active.handlers.get("before_agent_start")();
   await active.handlers.get("session_shutdown")();
-  assert.deepEqual(active.calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
+  assert.deepEqual(active.calls, [
+    ["start", resolve("animations/pi-tetris_64x64.png")],
+    ["stop"],
+  ]);
   await active.handlers.get("before_agent_start")();
-  assert.deepEqual(active.calls, [["start", resolve("animations/pi-tetris_64x64.png")], ["stop"]]);
+  assert.deepEqual(active.calls, [
+    ["start", resolve("animations/pi-tetris_64x64.png")],
+    ["stop"],
+  ]);
 });
 
 test("does not warn when keepalive fails after activity startup", async () => {
   const client = new NyathingClient("/tmp/nyathing-test.sock");
   client.start = async () => "activity-id";
   client.stop = async () => {};
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
   const warnings: string[] = [];
-  registerNyathingExtension({
-    getSettings: () => ({}),
-    on: (event, handler) => handlers.set(event, handler),
-  }, client);
+  registerNyathingExtension(
+    {
+      getSettings: () => ({}),
+      on: (event, handler) => handlers.set(event, handler),
+    },
+    client,
+  );
   const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
 
   await handlers.get("before_agent_start")({}, ctx);
@@ -203,15 +263,25 @@ test("does not warn when keepalive fails after activity startup", async () => {
 });
 
 test("client failures do not escape lifecycle handlers", async () => {
-  const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+  const handlers = new Map<
+    string,
+    (event?: unknown, ctx?: unknown) => unknown
+  >();
   const client = {
-    start: async () => { throw new Error("offline"); },
-    stop: async () => { throw new Error("offline"); },
+    start: async () => {
+      throw new Error("offline");
+    },
+    stop: async () => {
+      throw new Error("offline");
+    },
   };
-  registerNyathingExtension({
-    getSettings: () => ({}),
-    on: (event, handler) => handlers.set(event, handler),
-  }, client);
+  registerNyathingExtension(
+    {
+      getSettings: () => ({}),
+      on: (event, handler) => handlers.set(event, handler),
+    },
+    client,
+  );
   await handlers.get("before_agent_start")();
   await handlers.get("agent_settled")();
   await handlers.get("session_shutdown")();

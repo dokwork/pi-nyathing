@@ -13,10 +13,12 @@ import { spawn } from "node:child_process";
  * escape. `stop` cancels the timer, clears local state, then best-effort runs
  * `client stop <id>`.
  *
- * The interval defaults to 5 seconds, matching Nyathing's documented client
+ * The interval defaults to 15 seconds, matching Nyathing's documented client
  * default. `NYATHING_BIN` selects a non-standard executable path; callers can
  * override it per instance with `binaryPath`.
  */
+type NyathingCliError = Error & { code?: string; commandArgs?: string };
+
 type ClientOptions = {
   onKeepaliveError?: (error: Error) => void;
   keepaliveIntervalSeconds?: number;
@@ -24,19 +26,80 @@ type ClientOptions = {
 };
 
 const BINARY_PATH = process.env.NYATHING_BIN || "nyathing";
-export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 5;
+export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 15;
 
-function runClient(binary: string, args: string[]): Promise<string> {
+function runClient(
+  binary: string,
+  command: string,
+  args: string[],
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ["client", ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(binary, ["client", command, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
-    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
     child.once("error", reject);
-    child.once("close", (code) => code === 0 ? resolve(stdout.trim())
-      : reject(new Error(stderr.trim() || `nyathing client exited with status ${code}`)));
+    child.once("close", (code) =>
+      code === 0
+        ? resolve(stdout.trim())
+        : reject(
+            parseCliError(
+              command,
+              args,
+              `${stdout}\n${stderr}`.trim() ||
+                `nyathing client exited with status ${code}`,
+            ),
+          ),
+    );
   });
+}
+
+function parseCliError(
+  command: string,
+  args: string[],
+  text: string,
+): NyathingCliError {
+  let response: { error_code?: string; error?: string } | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    try {
+      const parsed = JSON.parse(line);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        ("error_code" in parsed || "error" in parsed)
+      ) {
+        response = parsed;
+      }
+    } catch {
+      /* Ignore CLI help and other non-JSON output. */
+    }
+  }
+  const message =
+    response?.error ??
+    "Nyathing client exited without a protocol error response.";
+  const error = new Error(message) as NyathingCliError;
+  error.name = command;
+  if (response?.error_code) error.code = response.error_code;
+  const fields: Record<string, string> = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--keepalive-interval")
+      fields.keepalive_interval_seconds = args[++i];
+    else if (args[i] === "--animation") fields.animation = args[++i];
+    else if (args[i] === "--description") fields.description = args[++i];
+    else if (command === "keepalive" || command === "stop")
+      fields.activity_id = args[i];
+  }
+  error.commandArgs = Object.entries(fields)
+    .map(([key, value]) => `   ${key}: ${value}`)
+    .join("\n");
+  return error;
 }
 
 /** Controls a Nyathing activity using the supported `nyathing client` CLI. */
@@ -51,8 +114,10 @@ export class NyathingClient {
   /** Configure the CLI path, keepalive interval, and optional error callback. */
   constructor(_socketPath?: string, options: ClientOptions = {}) {
     this.binaryPath = options.binaryPath ?? BINARY_PATH;
-    this.keepaliveIntervalSeconds = options.keepaliveIntervalSeconds ?? DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
-    if (!(this.keepaliveIntervalSeconds > 0)) throw new RangeError("keepaliveIntervalSeconds must be positive");
+    this.keepaliveIntervalSeconds =
+      options.keepaliveIntervalSeconds ?? DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
+    if (!(this.keepaliveIntervalSeconds > 0))
+      throw new RangeError("keepaliveIntervalSeconds must be positive");
     this.onKeepaliveError = options.onKeepaliveError;
   }
 
@@ -60,25 +125,42 @@ export class NyathingClient {
     if (this.activityId) return Promise.resolve(this.activityId);
     if (this.startPromise) return this.startPromise;
     const promise = this.startActivity(animation, description);
-    this.startPromise = promise.finally(() => { this.startPromise = undefined; });
+    this.startPromise = promise.finally(() => {
+      this.startPromise = undefined;
+    });
     return this.startPromise;
   }
 
-  async startActivity(animation?: string, description?: string): Promise<string> {
-    const args = ["start", "--keepalive-interval", String(this.keepaliveIntervalSeconds)];
+  async startActivity(
+    animation?: string,
+    description?: string,
+  ): Promise<string> {
+    const args = [
+      "--keepalive-interval",
+      String(this.keepaliveIntervalSeconds),
+    ];
     if (animation !== undefined) args.push("--animation", animation);
     if (description !== undefined) args.push("--description", description);
-    const id = await runClient(this.binaryPath, args);
-    if (!id) throw new Error("Nyathing client start did not return an activity ID");
+    const id = await runClient(this.binaryPath, "start", args);
+    if (!id)
+      throw new Error("Nyathing client start did not return an activity ID");
     this.activityId = id;
     this.keepaliveTimer = setInterval(() => {
       const currentId = this.activityId;
       if (!currentId) return;
-      void runClient(this.binaryPath, ["keepalive", currentId]).catch((error: Error) => {
-        this.stopKeepalive();
-        this.activityId = undefined;
-        try { this.onKeepaliveError?.(error); } catch { /* best-effort notification */ }
-      });
+      void runClient(this.binaryPath, "keepalive", [currentId]).catch(
+        (error: NyathingCliError) => {
+          if (error.code === "animation_cancelled") {
+            this.stopKeepalive();
+            this.activityId = undefined;
+          }
+          try {
+            this.onKeepaliveError?.(error);
+          } catch {
+            /* best-effort notification */
+          }
+        },
+      );
     }, this.keepaliveIntervalSeconds * 1000);
     return id;
   }
@@ -87,7 +169,7 @@ export class NyathingClient {
     const id = this.activityId;
     this.stopKeepalive();
     this.activityId = undefined;
-    if (id) await runClient(this.binaryPath, ["stop", id]).catch(() => {});
+    if (id) await runClient(this.binaryPath, "stop", [id]).catch(() => {});
   }
 
   stopKeepalive(): void {

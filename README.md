@@ -6,7 +6,7 @@ A Pi extension that shows a Nyathing animation while the agent is working.
 
 By default, the extension resolves and sends the absolute path to its bundled
 `animations/pi-tetris_64x64.png`. An explicitly configured animation is sent
-unchanged. Override it in Pi settings:
+unchanged. Override it in Pi settings (~/.pi/agent/settings.json):
 
 ```json
 {
