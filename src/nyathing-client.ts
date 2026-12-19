@@ -13,8 +13,7 @@ import { spawn } from "node:child_process";
  * escape. `stop` cancels the timer, clears local state, then best-effort runs
  * `client stop <id>`.
  *
- * The interval defaults to 15 seconds, matching Nyathing's documented client
- * default. `NYATHING_BIN` selects a non-standard executable path; callers can
+ * The interval defaults to 60 seconds. `NYATHING_BIN` selects a non-standard executable path; callers can
  * override it per instance with `binaryPath`.
  */
 type NyathingCliError = Error & { code?: string; commandArgs?: string };
@@ -26,7 +25,7 @@ type ClientOptions = {
 };
 
 const BINARY_PATH = process.env.NYATHING_BIN || "nyathing";
-export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 15;
+export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 60;
 
 function runClient(
   binary: string,
