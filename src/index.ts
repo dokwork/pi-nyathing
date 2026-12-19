@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -37,7 +36,6 @@ type ExtensionApi = {
   ) => void;
 };
 
-const BINARY_PATH = "/usr/local/bin/nyathing";
 const DEFAULT_ANIMATION = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../animations/pi-tetris_64x64.png",
@@ -48,18 +46,15 @@ const DISABLE_EXTENSION_GUIDANCE =
   "To stop seeing this warning, disable or remove it in Pi.";
 
 /** Build user guidance that distinguishes a missing executable from a server failure. */
-export function formatFailureMessage(
-  error: Error,
-  installed = existsSync(BINARY_PATH),
-): string {
+export function formatFailureMessage(error: Error): string {
   const detail = error.message;
   const command = error.name && error.name !== "Error" ? error.name : "unknown";
   const args = (error as Error & { commandArgs?: string }).commandArgs;
-  const code = (error as Error & { code?: string }).code ?? "unknown";
-  return installed
-    ? `Nyathing client operation failed.\nCommand: ${command}\nArgs:\n${args || "   (none)"}\nError code: \`${code}\`\nDetails: ${detail}\n${UPDATE_EXTENSION_GUIDANCE}\n${DISABLE_EXTENSION_GUIDANCE}`
-    : `Nyathing is not installed. Install it from ${INSTALL_URL}. ` +
-        DISABLE_EXTENSION_GUIDANCE;
+  const code = (error as Error & { code?: string }).code;
+  if (code === "ENOENT") {
+    return `Nyathing executable was not found in PATH. Install it from ${INSTALL_URL}, or ensure it is available in PATH. ${DISABLE_EXTENSION_GUIDANCE}`;
+  }
+  return `Nyathing client operation failed.\nCommand: ${command}\nArgs:\n${args || "   (none)"}\nError code: \`${code ?? "unknown"}\`\nDetails: ${detail}\n${UPDATE_EXTENSION_GUIDANCE}\n${DISABLE_EXTENSION_GUIDANCE}`;
 }
 
 function notifyWarning(

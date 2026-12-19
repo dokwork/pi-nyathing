@@ -25,15 +25,20 @@ function harness(settings = {}) {
   return { calls, handlers };
 }
 
-test("failure guidance only offers installation when the executable is absent", () => {
-  const error = new Error("socket refused connection");
-  const missing = formatFailureMessage(error, false);
+test("installation guidance is limited to a confirmed missing executable", () => {
+  const missingError = Object.assign(new Error("spawn nyathing ENOENT"), {
+    code: "ENOENT",
+  });
+  const missing = formatFailureMessage(missingError);
   assert.match(missing, /https:\/\/github\.com\/dokwork\/nyathing/);
   assert.match(missing, /Install it from/);
+  assert.match(missing, /PATH/);
   assert.match(missing, /disable or remove it in Pi/);
   assert.doesNotMatch(missing, /Try to update/);
-  assert.doesNotMatch(missing, /pi config/);
-  const failedRequest = formatFailureMessage(error, true);
+  const error = Object.assign(new Error("socket refused connection"), {
+    code: "ECONNREFUSED",
+  });
+  const failedRequest = formatFailureMessage(error);
   assert.match(failedRequest, /Nyathing client/);
   assert.match(failedRequest, /socket refused connection/);
   assert.match(failedRequest, /Try to update the `pi-nyathing` extension/);
